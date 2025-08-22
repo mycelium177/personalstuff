@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>健康 · 作息（云端同步 · 自定义字段版）</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- React + ReactDOM + Babel -->
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <!-- supabase-js v2 -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+
+  <style>
+    :root{ --bg:#f6f7fb; --card:#fff; --border:#e6e8ef; --text:#0f172a; --muted:#6b7280; --brand:#111827; --red:#dc2626; }
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,-apple-system,Segoe UI,Roboto,"Microsoft Yahei",sans-serif}
+    header{position:sticky;top:0;background:#fff;border-bottom:1px solid var(--border);backdrop-filter:blur(6px);z-index:10}
+    .wrap{max-width:1080px;margin:0 auto;padding:12px 16px}
+    .row{display:flex;gap:8px;flex-wrap:wrap}
+    .muted{color:var(--muted)}
+    .card{background:var(--card);border:1px solid var(--border);border-radius:14px;box-shadow:0 6px 18px rgba(0,0,0,.04);padding:12px}
+    .grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+    @media (max-width:900px){.grid2{grid-template-columns:1fr}}
+    input[type="text"],input[type="time"],input[type="date"],input[type="number"],input[type="email"],input[type="password"],textarea,select{
+      width:100%;padding:10px 12px;border:1px solid var(--border);border-radius:12px;outline:none
+    }
+    label{display:block;font-size:13px;margin-top:8px}
+    .btn{padding:10px 14px;border-radius:12px;border:1px solid var(--border);background:#fff;cursor:pointer}
+    .btn.primary{background:var(--brand);color:#fff;border-color:var(--brand)}
+    .btn.danger{border-color:var(--red);color:var(--red)}
+    .title{font-weight:700}
+    .list{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+    @media (max-width:900px){.list{grid-template-columns:1fr}}
+    .item{border:1px solid var(--border);border-radius:12px;padding:10px}
+    .pill{font-size:12px;border:1px solid var(--border);border-radius:999px;padding:2px 8px}
+    .toast{position:fixed;left:50%;transform:translateX(-50%);bottom:20px;background:#111827;color:#fff;padding:10px 14px;border-radius:12px;box-shadow:0 10px 24px rgba(0,0,0,.18);z-index:20}
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap" style="display:flex;justify-content:space-between;align-items:center;">
+      <div>
+        <div class="title">健康 · 作息（云端同步）</div>
+        <div id="today" class="muted"></div>
+      </div>
+      <div class="row" id="userbar" style="align-items:center"></div>
+    </div>
+  </header>
+
+  <div id="root" class="wrap"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useMemo } = React;
+
+    /* ======= 替换为你的 Supabase 配置 ======= */
+    const SUPABASE_URL = "https://raxqeggdtbiwexwknahn.supabase.co";     // ← 改这里
+    const SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJheHFlZ2dkdGJpd2V4d2tuYWhuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NTUyMzY2MjMsImV4cCI6MjA3MDgxMjYyM30.PgN8m6CJ3LhUMJ_RJzvMRMvxpHXxZaLQeHqX2KPtDHE"; // ← 改这里
+    const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    /* ======= 小提示 ======= */
+    function useToast(){
+      const [msg,setMsg]=useState(""); const [on,setOn]=useState(false);
+      function show(m,ms=1500){ setMsg(m); setOn(true); setTimeout(()=>setOn(false),ms); }
+      return {Toast:()=> on?<div className="toast">{msg}</div>:null, show};
+    }
+
+    /* ======= 登录/注册/重发确认 ======= */
+    function AuthBox({ onAuthed }){
+      const [email,setEmail]=useState(""); const [password,setPassword]=useState(""); const [msg,setMsg]=useState("");
+      async function signUp(){
+        setMsg("注册中…");
+        const {error}=await supabase.auth.signUp({email,password});
+        setMsg(error?("注册失败："+error.message):"注册成功！请到邮箱点击确认链接后再登录。");
+      }
+      async function signIn(){
+        setMsg("登录中…");
+        const {error}=await supabase.auth.signInWithPassword({email,password});
+        if(error){
+          if(error.message?.toLowerCase().includes("email not confirmed")) setMsg("登录失败：邮箱未确认。请检查邮箱或点“重发确认邮件”。");
+          else setMsg("登录失败："+error.message);
+          return;
+        }
+        setMsg("登录成功！"); onAuthed();
+      }
+      async function resend(){
+        setMsg("正在重发确认邮件…");
+        const {error}=await supabase.auth.resend({type:"signup",email});
+        setMsg(error?("重发失败："+error.message):"已重发，请检查邮箱。");
+      }
+      return (
+        <div className="card" style={{maxWidth:460,margin:"30px auto"}}>
+          <div className="title" style={{marginBottom:8}}>登录 / 注册</div>
+          <label>邮箱<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="you@example.com"/></label>
+          <label>密码<input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="至少 6 位"/></label>
+          <div className="row" style={{marginTop:6}}>
+            <button className="btn primary" onClick={signIn}>登录</button>
+            <button className="btn" onClick={signUp}>注册</button>
+            <button className="btn" onClick={resend}>重发确认邮件</button>
+          </div>
+          <div className="muted" style={{marginTop:6}}>{msg}</div>
+        </div>
+      );
+    }
+
+    /* ======= App 入口 ======= */
+    function App(){
+      const [sessionReady,setSessionReady]=useState(false);
+      const [user,setUser]=useState(null);
+      const todayStr = useMemo(()=> new Date().toLocaleDateString(),[]);
+      useEffect(()=>{ const el=document.getElementById("today"); if(el) el.textContent="今天："+todayStr; },[todayStr]);
+
+      useEffect(()=>{
+        supabase.auth.getSession().then(({data})=>{ setUser(data.session?.user??null); setSessionReady(true); });
+        const { data:sub } = supabase.auth.onAuthStateChange((_e,s)=>{ setUser(s?.user??null); });
+        return ()=> sub.subscription.unsubscribe();
+      },[]);
+
+      // 顶部用户栏
+      useEffect(()=>{
+        const bar=document.getElementById("userbar"); if(!bar) return; bar.innerHTML="";
+        if(user){
+          const span=document.createElement("span"); span.className="muted"; span.textContent=user.email||"";
+          const btn=document.createElement("button"); btn.className="btn"; btn.textContent="退出登录";
+          btn.onclick=async()=>{ await supabase.auth.signOut(); location.reload(); };
+          bar.appendChild(span); bar.appendChild(btn);
+        }
+      },[user]);
+
+      if(!sessionReady) return <div className="muted">加载中…</div>;
+      if(!user) return <AuthBox onAuthed={()=>{}}/>;
+      return <HealthPage user={user} todayStr={todayStr}/>;
+    }
+
+    /* ======= 健康页（你的自定义字段） ======= */
+    function HealthPage({ user, todayStr }){
+      const {Toast,show}=useToast();
+
+      // —— 表单字段 —— //
+      const [date,setDate]=useState(toISODate(new Date())); // 日期
+      const [lieDown,setLieDown]=useState("");              // 躺平时间
+      const [sleepEst,setSleepEst]=useState("");            // 入睡时间（预估）
+      const [wake,setWake]=useState("");                    // 起床时间
+      const [sleepDur,setSleepDur]=useState("");            // 睡眠时长（自动）
+      const [wMorning,setWMorning]=useState("");            // 早晨体重
+      const [wEvening,setWEvening]=useState("");            // 晚间体重
+      const [bowel,setBowel]=useState(false);               // 是否排便
+      const [bf,setBf]=useState("");                        // 早餐
+      const [lu,setLu]=useState("");                        // 午餐
+      const [dn,setDn]=useState("");                        // 晚餐
+      const [sn,setSn]=useState("");                        // 加餐
+      const [act,setAct]=useState("");                      // 主要活动
+      const [cond,setCond]=useState("");                    // 身体状况
+
+      // —— 列表/编辑 —— //
+      const [items,setItems]=useState([]); const [loading,setLoading]=useState(true);
+      const [busy,setBusy]=useState(false); const [editingId,setEditingId]=useState(null);
+
+      // 自动计算睡眠时长（基于 入睡预估 -> 起床）
+      useEffect(()=>{
+        setSleepDur(calcDuration(sleepEst, wake));
+      },[sleepEst,wake]);
+
+      async function loadList(){
+        setLoading(true);
+        const { data, error } = await supabase.from("health_entries")
+          .select("*").eq("user_id", user.id)
+          .order("created_at",{ascending:false}).limit(100);
+        if(error){ show("读取失败："+error.message,2000); setLoading(false); return; }
+        setItems(data||[]); setLoading(false);
+      }
+      useEffect(()=>{ loadList(); },[]);
+
+      async function save(){
+        setBusy(true);
+        const payload={
+          user_id:user.id,
+          date: new Date(date).toLocaleDateString(), // 与之前保持一致
+          lie_down_time:  lieDown || null,
+          sleep_estimate: sleepEst || null,
+          wake_time:      wake || null,
+          sleep_duration: sleepDur || null,
+          weight_morning: wMorning || null,
+          weight_evening: wEvening || null,
+          bowel_movement: bowel,
+          breakfast:      bf || null,
+          lunch:          lu || null,
+          dinner:         dn || null,
+          snacks:         sn || null,
+          activities:     act || null,
+          body_condition: cond || null
+        };
+        let error;
+        if(editingId){
+          ({ error } = await supabase.from("health_entries").update(payload).eq("id", editingId).eq("user_id", user.id));
+        }else{
+          ({ error } = await supabase.from("health_entries").insert([payload]));
+        }
+        setBusy(false);
+        if(error){ show("保存失败："+error.message, 2200); return; }
+        show(editingId? "已更新":"已保存");
+        resetForm(); loadList();
+      }
+
+      function resetForm(){
+        setEditingId(null);
+        setDate(toISODate(new Date())); setLieDown(""); setSleepEst(""); setWake(""); setSleepDur("");
+        setWMorning(""); setWEvening(""); setBowel(false);
+        setBf(""); setLu(""); setDn(""); setSn(""); setAct(""); setCond("");
+      }
+
+      function editItem(it){
+        setEditingId(it.id);
+        setDate(fromDisplayToISO(it.date) || toISODate(new Date()));
+        setLieDown(it.lie_down_time||"");
+        setSleepEst(it.sleep_estimate||"");
+        setWake(it.wake_time||"");
+        setSleepDur(it.sleep_duration||calcDuration(it.sleep_estimate,it.wake_time));
+        setWMorning(it.weight_morning||"");
+        setWEvening(it.weight_evening||"");
+        setBowel(!!it.bowel_movement);
+        setBf(it.breakfast||""); setLu(it.lunch||""); setDn(it.dinner||""); setSn(it.snacks||"");
+        setAct(it.activities||""); setCond(it.body_condition||"");
+        window.scrollTo({top:0,behavior:"smooth"});
+      }
+
+      async function delItem(it){
+        if(!confirm(`删除 ${it.date} 的记录？`)) return;
+        const {error}=await supabase.from("health_entries").delete().eq("id", it.id).eq("user_id", user.id);
+        if(error){ show("删除失败："+error.message, 2000); return; }
+        show("已删除"); loadList();
+      }
+
+      return (
+        <>
+          <div className="grid2">
+            <div className="card">
+              <div className="title" style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <span>{editingId ? "编辑记录" : "录入今天"}</span>
+                {editingId ? <button className="btn" onClick={resetForm}>取消编辑</button> : null}
+              </div>
+
+              <div className="row">
+                <label style={{flex:"1 1 160px"}}>日期
+                  <input type="date" value={date} onChange={e=>setDate(e.target.value)} />
+                </label>
+                <div className="pill">{sleepDur ? `睡眠时长：${sleepDur}` : "填写入睡/起床后自动计算"}</div>
+              </div>
+
+              <div className="row">
+                <label style={{flex:"1 1 160px"}}>躺平时间
+                  <input type="time" value={lieDown} onChange={e=>setLieDown(e.target.value)} placeholder="例如 23:00" />
+                </label>
+                <label style={{flex:"1 1 160px"}}>入睡时间（预估）
+                  <input type="time" value={sleepEst} onChange={e=>setSleepEst(e.target.value)} placeholder="例如 23:30" />
+                </label>
+                <label style={{flex:"1 1 160px"}}>起床时间
+                  <input type="time" value={wake} onChange={e=>setWake(e.target.value)} placeholder="例如 07:30" />
+                </label>
+              </div>
+
+              <div className="row">
+                <label style={{flex:"1 1 160px"}}>早晨体重
+    <div style={{position:"relative"}}>
+      <input
+        type="number"
+        step="0.1"
+        value={wMorning}
+        onChange={e=>setWMorning(e.target.value)}
+        placeholder="请输入数字"
+        style={{paddingRight:"36px"}}
+      />
+      <span style={{
+        position:"absolute", right:"10px", top:"50%", transform:"translateY(-50%)",
+        color:"#9ca3af", fontSize:"12px"
+      }}>lbs</span>
+    </div>              
+  </label>
+                <label style={{flex:"1 1 160px"}}>晚间体重
+    <div style={{position:"relative"}}>
+      <input
+        type="number"
+        step="0.1"
+        value={wEvening}
+        onChange={e=>setWEvening(e.target.value)}
+        placeholder="请输入数字"
+        style={{paddingRight:"36px"}}
+      />
+      <span style={{
+        position:"absolute", right:"10px", top:"50%", transform:"translateY(-50%)",
+        color:"#9ca3af", fontSize:"12px"
+      }}>lbs</span>
+    </div>
+                </label>
+                <label style={{width:160, display:"flex", alignItems:"center", gap:8, marginTop:26}}>
+                  <input type="checkbox" checked={bowel} onChange={e=>setBowel(e.target.checked)} /> 是否排便
+                </label>
+              </div>
+
+              <div className="grid2" style={{marginTop:6}}>
+                <label>早餐<textarea rows="2" value={bf} onChange={e=>setBf(e.target.value)} placeholder="吃了什么"></textarea></label>
+                <label>午餐<textarea rows="2" value={lu} onChange={e=>setLu(e.target.value)} placeholder="吃了什么"></textarea></label>
+              </div>
+              <label>晚餐<textarea rows="2" value={dn} onChange={e=>setDn(e.target.value)} placeholder="吃了什么"></textarea></label>
+              <label>加餐<textarea rows="2" value={sn} onChange={e=>setSn(e.target.value)} placeholder="零食/饮品/宵夜等"></textarea></label>
+
+              <label>主要活动<textarea rows="2" value={act} onChange={e=>setAct(e.target.value)} placeholder="例如：步行30分钟、吸地20分钟、力量训练15分钟"></textarea></label>
+              <label>身体状况<textarea rows="2" value={cond} onChange={e=>setCond(e.target.value)} placeholder="例如：后脑勺麻、眼睛干、嗓子疼…"></textarea></label>
+
+              <div className="row" style={{marginTop:8}}>
+                <button className="btn primary" onClick={save} disabled={busy}>{busy? "保存中…" : (editingId? "更新记录" : "保存今天（云端）")}</button>
+                <button className="btn" onClick={resetForm} disabled={busy}>清空</button>
+              </div>
+              <div className="muted" style={{marginTop:6}}>保存后会写入 Supabase；仅你账号可见（RLS 已启用）。</div>
+            </div>
+
+            <div className="card">
+              <div className="title">我的记录（来自云端）</div>
+              {loading ? <div className="muted" style={{marginTop:6}}>读取中…</div> :
+                items.length===0 ? <div className="muted" style={{marginTop:6}}>暂无记录</div> :
+                <div className="list" style={{marginTop:10}}>
+                  {items.map(it=>(
+                    <div className="item" key={it.id}>
+                      <div className="row" style={{justifyContent:"space-between",alignItems:"baseline"}}>
+                        <div><span className="title">{it.date}</span></div>
+                        <div className="row">
+                          <button className="btn" onClick={()=>editItem(it)}>编辑</button>
+                          <button className="btn danger" onClick={()=>delItem(it)}>删除</button>
+                        </div>
+                      </div>
+                      <div>躺平：{it.lie_down_time||"—"}　入睡(估)：{it.sleep_estimate||"—"}　起床：{it.wake_time||"—"}</div>
+                      <div>睡眠时长：{it.sleep_duration||calcDuration(it.sleep_estimate,it.wake_time)||"—"}</div>
+                      <div>早晨体重：{it.weight_morning||"—"}　晚间体重：{it.weight_evening||"—"}　排便：{it.bowel_movement? "是":"否"}</div>
+                      <div>早餐：{it.breakfast||"—"}</div>
+                      <div>午餐：{it.lunch||"—"}</div>
+                      <div>晚餐：{it.dinner||"—"}</div>
+                      <div>加餐：{it.snacks||"—"}</div>
+                      <div>主要活动：{it.activities||"—"}</div>
+                      <div>身体状况：{it.body_condition||"—"}</div>
+                    </div>
+                  ))}
+                </div>
+              }
+            </div>
+          </div>
+          <Toast/>
+        </>
+      );
+    }
+
+    /* ======= 小工具函数 ======= */
+    function toISODate(d){ const y=d.getFullYear(), m=String(d.getMonth()+1).padStart(2,"0"), day=String(d.getDate()).padStart(2,"0"); return `${y}-${m}-${day}`; }
+    function fromDisplayToISO(display){ const t=Date.parse(display); if(!isNaN(t)) return toISODate(new Date(t)); return null; }
+    function calcDuration(start, end){
+      if(!start||!end) return "";
+      const [sh,sm]=start.split(":").map(Number); const [eh,em]=end.split(":").map(Number);
+      if([sh,sm,eh,em].some(v=>Number.isNaN(v))) return "";
+      let S=sh*60+sm, E=eh*60+em; if(E<S) E+=24*60; // 跨天
+      const mins=E-S; const h=Math.floor(mins/60), m=mins%60;
+      return `${h}小时${m? m+"分":""}`;
+    }
+
+    /* ======= 挂载 ======= */
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+  </script>
+</body>
+</html>
